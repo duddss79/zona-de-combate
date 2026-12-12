@@ -91,6 +91,7 @@ body.pc #gear{display:none!important}#vg{position:fixed;inset:0;pointer-events:n
 <div id="si"></div><div id="sr"></div><button id="gear" aria-label="Ajustes">⚙️</button><div id="mn"><div id="mc"></div></div>
 <canvas id="g"></canvas><canvas id="c"></canvas><div id="vg"></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js"></script>
 <div id="lb"><canvas id="lbc"></canvas>
 <div class="scr on" id="s-main"><div class="lcol"><div class="logo"><svg width="46" height="46" viewBox="0 0 46 46" fill="none" stroke="#ff9d2e" stroke-width="3"><circle cx="23" cy="23" r="14"/><path d="M23 2v12M23 32v12M2 23h12M32 23h12"/></svg><h1>ZONA<b>DE COMBATE</b></h1><small>SOBREVIVA · ATIRE · VENÇA</small></div>
 <div class="pcard"><canvas id="pav" width="112" height="112"></canvas><div><input id="pname" maxlength="14" aria-label="Nome do jogador"><div class="id" id="pid"></div><div class="id" id="plv"></div><div class="id" id="prk" style="color:#ffb23e;font-weight:800"></div><div class="xp"><i id="pxp"></i></div></div></div></div>
@@ -541,7 +542,17 @@ const sc=Math.abs(da)+d/5000;if(sc<bs){bs=sc;best=da}}
 if(best!==null)P.a+=best*Math.min(1,dt*5)}
 function netEv(a){NET.eid++;NET.out.push({t:T,e:[NET.eid].concat(a)})}
 function netStat(t){const e=$("#nst");if(e)e.textContent=t||""}
-async function netInit(){if(NET.ns)return NET.ns;let ns=null;try{if(window.claude&&typeof claude.use==="function")ns=await Promise.race([claude.use("room"),new Promise(r=>setTimeout(()=>r(null),8000))])}catch(_){}NET.ns=ns;return ns}
+class ZCPeerRoom{
+constructor(roomId,isHost){this.roomId=roomId;this.isHost=isHost;this.peer=null;this.conn=null;this.myId=null;this.local={};this.remote={};this.listeners=[];this.connected=false;this.peerReady=false;this.peer=new Peer(isHost?roomId:undefined,{debug:0});this.peer.on("open",id=>{this.myId=id;this.peerReady=true;if(this.isHost){this.emit()}else{this.attach(this.peer.connect(roomId,{reliable:true,serialization:"json"}))}});this.peer.on("connection",c=>{if(!this.isHost||this.conn){c.close();return}this.attach(c)});this.peer.on("error",e=>{const msg=e&&e.type==="unavailable-id"?"Este código já está em uso. Crie outra sala.":e&&e.type==="peer-unavailable"?"Sala não encontrada. Confira o código.":"Falha na conexão online. Tente novamente.";this.listeners.forEach(x=>{if(x.down)x.down(msg)})})}
+attach(c){this.conn=c;c.on("open",()=>{this.connected=true;this.send();this.emit()});c.on("data",m=>{if(!m||m.type!=="presence"||!m.presence)return;this.remote=m.presence;this.emit()});c.on("close",()=>{this.connected=false;this.remote={};this.emit(true)});c.on("error",()=>{this.connected=false;this.emit(true)})}
+send(){if(this.connected&&this.conn&&this.conn.open){try{this.conn.send({type:"presence",presence:this.local})}catch(_){}}}
+presence(p){Object.assign(this.local,p||{});this.send();return Promise.resolve()}
+peers(){const a=[];if(this.myId)a.push({sameTab:true,peer:this.myId,kind:"viewer",presence:this.local});if(this.connected&&this.conn)a.push({sameTab:false,peer:this.conn.peer,kind:"viewer",presence:this.remote});return a}
+emit(down){const snapshot={peers:this.peers()};this.listeners.slice().forEach(x=>{x.cb(snapshot);if(down&&x.down)x.down("A conexão com a sala foi encerrada.")})}
+onPeers(cb,down){const x={cb,down};this.listeners.push(x);if(this.peerReady)this.emit();return()=>{this.listeners=this.listeners.filter(y=>y!==x)}}
+leave(){try{if(this.conn)this.conn.close()}catch(_){}try{if(this.peer)this.peer.destroy()}catch(_){}this.connected=false;return Promise.resolve()}
+}
+async function netInit(){if(NET.ns)return NET.ns;if(!window.Peer){netStat("Não carregou o serviço de conexão. Atualize a página e tente novamente.");return null}NET.ns={join:(id,isHost)=>Promise.resolve(new ZCPeerRoom(id,isHost))};return NET.ns}
 function nm14(v){return String(v||"Soldado").replace(/[^\p{L}\p{N} _.\-]/gu,"").slice(0,14)||"Soldado"}
 function netLobbyUI(){const inRoom=!!NET.rm;$("#n-out").style.display=inRoom?"none":"block";$("#n-in").style.display=inRoom?"block":"none";if(!inRoom)return;
 $("#n-codeshow").textContent=NET.code;$("#n-me").textContent="🟢 "+nm14(S.nm)+(NET.host?" (anfitrião)":"");let rv="⏳ Aguardando oponente...";
@@ -549,7 +560,7 @@ if(NET.host){$("#n-opts").style.display="block";$("#n-start").style.display="fle
 else{$("#n-opts").style.display="none";$("#n-start").style.display="none";rv=NET.full?"🔴 Sala cheia":NET.hostPeer?"🟢 Anfitrião aguardando — ele inicia o duelo":"⏳ Procurando a sala..."}
 $("#n-rv").textContent=rv}
 async function netJoin(code,host){const ns=await netInit();if(!ns){netStat("O 1v1 online só funciona no jogo publicado, com você logado no Claude.");return}
-netStat("Entrando na sala...");let rm;try{rm=await ns.join("zc1v1-"+code.toLowerCase())}catch(e){netStat("Não consegui entrar na sala ("+(e&&e.code||"erro")+").");return}
+netStat("Entrando na sala...");let rm;try{rm=await ns.join("zc1v1-"+code.toLowerCase(),host)}catch(e){netStat("Não consegui entrar na sala ("+(e&&e.code||"erro")+").");return}
 NET.rm=rm;NET.code=code;NET.host=host;NET.ep=0;NET.cand=null;NET.hostPeer=null;NET.full=false;NET.oppPeer=null;NET.rp=null;NET.on=false;NET.ended=false;
 NET.unPeers=rm.onPeers(netPeers,()=>{netStat("A conexão com a sala caiu.")});
 rm.presence({h:host?1:0,nm:nm14(S.nm),pc:S.pc|0,ep:0,d:0,hd:0}).catch(()=>{});netStat(host?"Sala criada. Aguardando seu amigo...":"");netLobbyUI();
